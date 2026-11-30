@@ -607,12 +607,13 @@ Step 12 translates PreserveNet into a production-grade, interactive application 
 ### 1. Interactive Gradio 6 Demo (`app/app.py`)
 - **Theme & Aesthetics:** Sleek, modern dark-mode aesthetic (`#0B0B0F` canvas, `#15151B` surfaces, `#2A2A33` borders) with vibrant **Amber Gold (`#FFB400`)** accents and soft glow buttons.
 - **Sparkling Particles Loading State:** Custom animated loading overlay with CSS twinkling stars and an amber particle field.
-- **Dual Live Predictions:** Real-time side-by-side classification displays comparing unmasked vs. reduced input.
-- **Dynamic Patch Sieve Overlay:** Interactive slider ($10\%$ to $100\%$) showing exactly which $16 \times 16$ patches are preserved (tinted amber at 25%) and dropped (dimmed to 15%), along with exact patch counts and KL divergence.
+- **Full 1000-Class ImageNet Inference:** `FullImageNetClassifier` in `app/inference.py` outputs all 1000 ImageNet-1k logits and surfaces top-10/top-3 confidence cards for any uploaded image (including person-related activities/attire alongside Imagenette examples).
+- **Face Detection Indicator (`Yes` / `No`):** OpenCV Haar Cascade check (`_detect_face`) adds a live **Face Detected** card to the stats strip alongside retained patch count, KL divergence, and prediction-preservation status.
+- **Dynamic Patch Sieve Overlay:** Interactive slider ($5\%$ to $100\%$) showing exactly which $16 \times 16$ patches are preserved (tinted amber at 25%) and dropped (dimmed to 15%), along with exact patch counts and KL divergence.
 
 ```powershell
-# Launch interactive demo locally:
-python app/app.py
+# Launch interactive demo locally (offline cache mode supported):
+$env:PYTHONUNBUFFERED="1"; $env:HF_HUB_OFFLINE="1"; python app/app.py
 # Runs on http://127.0.0.1:7860
 ```
 

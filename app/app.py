@@ -227,7 +227,7 @@ input[type="range"]::-moz-range-thumb {
 /* Stats Strip Styling */
 .stats-strip {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 14px;
     margin: 18px 0;
     padding: 14px 18px;
@@ -661,7 +661,7 @@ gradio-app > .loading,
 # HTML Render Helpers
 # =============================================================================
 
-def render_stats_html(kept: int, total: int, agree: bool, kl: float) -> str:
+def render_stats_html(kept: int, total: int, agree: bool, kl: float, face_detected: bool = False) -> str:
     pct = round((kept / total) * 100) if total else 0
     if agree:
         badge_cls = "badge-preserved"
@@ -669,6 +669,13 @@ def render_stats_html(kept: int, total: int, agree: bool, kl: float) -> str:
     else:
         badge_cls = "badge-changed"
         status_text = "&times; Prediction changed"
+
+    if face_detected:
+        face_badge_cls = "badge-preserved"
+        face_text = "Yes"
+    else:
+        face_badge_cls = "badge-changed"
+        face_text = "No"
 
     return f"""
     <div class="stats-strip">
@@ -691,6 +698,13 @@ def render_stats_html(kept: int, total: int, agree: bool, kl: float) -> str:
             <div class="status-pill {badge_cls}" style="color: #FFFFFF !important;">
                 <span class="status-dot"></span>
                 <span class="status-text" style="color: #FFFFFF !important;">{status_text}</span>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-title" style="color: #FFFFFF !important;">Face Detected</div>
+            <div class="status-pill {face_badge_cls}" style="color: #FFFFFF !important;">
+                <span class="status-dot"></span>
+                <span class="status-text" style="color: #FFFFFF !important;">{face_text}</span>
             </div>
         </div>
     </div>
@@ -796,8 +810,9 @@ def run_preservenet(img: Any, retention: float | int):
     total = result['total']
     agree = result['agree']
     kl = result['kl']
+    face_detected = result.get('face_detected', False)
 
-    stats_html = render_stats_html(kept, total, agree, kl)
+    stats_html = render_stats_html(kept, total, agree, kl, face_detected)
     preds_html = render_predictions_html(full_probs, red_probs, kept, total, agree)
 
     return orig_img, overlay_img, reduced_img, stats_html, preds_html

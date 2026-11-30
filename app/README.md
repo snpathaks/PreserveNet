@@ -24,10 +24,11 @@ PreserveNet probes spatial redundancy in deep vision models by learning a lightw
    - **Original**: The unmasked input image.
    - **Selected patches overlay**: Dimmed dropped patches (15% brightness) with kept patches tinted amber (25%).
    - **Model input**: Sparsified image fed into the classifier.
-   - **Stats strip**: Retained patch count (out of 196), KL divergence, and Prediction Preserved/Changed status badge.
-   - **Confidence cards**: Side-by-side top-3 predictions comparing full image vs reduced image.
+   - **Stats strip**: Retained patch count (out of 196), KL divergence, Prediction Preserved/Changed status badge, and **Face Detected (Yes / No)** indicator.
+   - **Confidence cards**: Side-by-side top-3 predictions comparing full image vs reduced image across 1000 ImageNet-1k classes.
 
 ## Technology Stack
-- **Reducer**: PreserveNet lightweight PatchScorer CNN (~110K parameters)
-- **Classifier**: Zero-shot ResNet-18 ImageNet backbone
+- **Reducer**: PreserveNet lightweight PatchScorer CNN (~75K parameters)
+- **Classifier**: Full 1000-class ResNet-18 ImageNet backbone
+- **Face Detection**: OpenCV Haar Cascade (`haarcascade_frontalface_default`)
 - **UI**: Gradio 6.0 with custom dark theme and amber accents

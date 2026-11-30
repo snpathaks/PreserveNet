@@ -42,6 +42,12 @@ try:
 except ImportError:
     HAS_HF_HUB = False
 
+try:
+    import cv2
+    HAS_CV2 = True
+except ImportError:
+    HAS_CV2 = False
+
 
 # =============================================================================
 # Constants & Metadata
@@ -65,6 +71,25 @@ IMAGENETTE_IMAGENET_INDICES: list[int] = [
     574,  # golf ball
     701,  # parachute
 ]
+
+# Human/person-related ImageNet-1k indices (best coverage available)
+PERSON_IMAGENET_INDICES: list[int] = [
+    981,  # ballplayer, baseball player
+    982,  # groom, bridegroom
+    983,  # scuba diver
+]
+
+def _load_imagenet_labels() -> list[str]:
+    """Load all 1000 ImageNet class labels via timm."""
+    try:
+        info = timm.data.ImageNetInfo()
+        return [info.index_to_description(i) for i in range(1000)]
+    except Exception:
+        # Fallback: return generic numbered labels
+        return [f"class_{i}" for i in range(1000)]
+
+# Top-N predictions to show in full-1000-class mode
+TOP_N_CLASSES = 10
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD  = (0.229, 0.224, 0.225)
@@ -114,6 +139,7 @@ class PatchScorer(nn.Module):
 class ImagenetteZeroShotClassifier(nn.Module):
     """
     Zero-shot classifier slicing 10 Imagenette class logits from a pretrained ResNet-18.
+    Kept for backward compatibility; use FullImageNetClassifier for person detection.
     """
 
     def __init__(self, backbone: nn.Module) -> None:
@@ -129,6 +155,22 @@ class ImagenetteZeroShotClassifier(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         logits_1000 = self.backbone(x)
         return logits_1000[:, self._class_idx]
+
+
+class FullImageNetClassifier(nn.Module):
+    """
+    Full 1000-class ImageNet classifier using a pretrained ResNet-18.
+    Returns all 1000 logits so any class — including person-adjacent ones — can be detected.
+    """
+
+    def __init__(self, backbone: nn.Module) -> None:
+        super().__init__()
+        self.backbone = backbone
+        for p in self.backbone.parameters():
+            p.requires_grad = False
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)  # (B, 1000)
 
 
 # =============================================================================
@@ -158,15 +200,29 @@ class Predictor:
         self._load_reducer_weights(weights_path, hf_repo_id)
         self.scorer.eval()
 
-        # 2. Initialize ResNet-18 Imagenette Classifier
-        print("[*] Loading ResNet-18 pretrained ImageNet backbone...")
+        # 2. Initialize ResNet-18 Full ImageNet Classifier (1000 classes)
+        print("[*] Loading ResNet-18 pretrained ImageNet backbone (full 1000-class mode)...")
         backbone = timm.create_model('resnet18', pretrained=True, num_classes=1000)
-        self.classifier = ImagenetteZeroShotClassifier(backbone).to(self.device)
+        self.classifier = FullImageNetClassifier(backbone).to(self.device)
         self.classifier.eval()
+
+        # 3. Load all 1000 ImageNet class labels
+        print("[*] Loading ImageNet class labels...")
+        self.imagenet_labels: list[str] = _load_imagenet_labels()
+        print(f"[+] Loaded {len(self.imagenet_labels)} class labels.")
 
         # Normalization tensors
         self.mean_tensor = torch.tensor(IMAGENET_MEAN, device=self.device).view(1, 3, 1, 1)
         self.std_tensor  = torch.tensor(IMAGENET_STD,  device=self.device).view(1, 3, 1, 1)
+
+        # 4. Initialize OpenCV Haar Cascade for face detection (Yes / No)
+        self._face_cascade = None
+        if HAS_CV2:
+            cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+            cascade = cv2.CascadeClassifier(cascade_path)
+            if not cascade.empty():
+                self._face_cascade = cascade
+                print("[+] Loaded OpenCV Haar cascade face detector.")
 
     def _load_reducer_weights(
         self,
@@ -244,6 +300,26 @@ class Predictor:
         instance = cls.get_instance()
         return instance.predict(img, retention)
 
+    def _detect_face(self, pil_img: Image.Image) -> bool:
+        """Returns True if at least one frontal human face is detected in the image."""
+        if self._face_cascade is None:
+            return False
+        w, h = pil_img.size
+        max_dim = max(w, h)
+        if max_dim > 640:
+            scale = 640.0 / max_dim
+            det_img = pil_img.resize((int(w * scale), int(h * scale)), Image.Resampling.BILINEAR)
+        else:
+            det_img = pil_img
+        gray = cv2.cvtColor(np.array(det_img), cv2.COLOR_RGB2GRAY)
+        faces = self._face_cascade.detectMultiScale(
+            gray,
+            scaleFactor=1.1,
+            minNeighbors=6,
+            minSize=(40, 40),
+        )
+        return len(faces) > 0
+
     def predict(self, img: Any, retention: float | int) -> dict[str, Any]:
         if img is None:
             raise ValueError("No image provided. Please upload an image or choose an example.")
@@ -264,6 +340,8 @@ class Predictor:
             pil_img = img.convert("RGB")
         else:
             raise TypeError(f"Unsupported image format: {type(img)}")
+
+        face_detected = self._detect_face(pil_img)
 
         orig_img = pil_img.resize((224, 224), Image.Resampling.BILINEAR)
         img_np = np.array(orig_img, dtype=np.float32)  # (224, 224, 3) in [0, 255]
@@ -293,8 +371,8 @@ class Predictor:
         # 5. Classifier forward passes (Full image vs Masked image)
         x_masked = x_norm * pixel_mask
         with torch.no_grad():
-            full_logits = self.classifier(x_norm)    # (1, 10)
-            red_logits  = self.classifier(x_masked)  # (1, 10)
+            full_logits = self.classifier(x_norm)    # (1, 1000)
+            red_logits  = self.classifier(x_masked)  # (1, 1000)
 
         full_probs_t = F.softmax(full_logits, dim=-1)[0]
         red_probs_t  = F.softmax(red_logits,  dim=-1)[0]
@@ -315,8 +393,22 @@ class Predictor:
         ).item()
         kl = max(0.0, float(kl_div))
 
-        full_dict = {IMAGENETTE_CLASSES[i]: float(full_probs[i]) for i in range(10)}
-        red_dict  = {IMAGENETTE_CLASSES[i]: float(red_probs[i])  for i in range(10)}
+        # Build top-N dicts using human-readable labels (short name before first comma)
+        def _short_label(raw: str) -> str:
+            return raw.split(',')[0].strip()
+
+        top_n = TOP_N_CLASSES
+        full_top_idx = np.argsort(full_probs)[::-1][:top_n]
+        red_top_idx  = np.argsort(red_probs)[::-1][:top_n]
+
+        full_dict = {
+            _short_label(self.imagenet_labels[i]): float(full_probs[i])
+            for i in full_top_idx
+        }
+        red_dict = {
+            _short_label(self.imagenet_labels[i]): float(red_probs[i])
+            for i in red_top_idx
+        }
 
         # 6. Generate Selected Patches Overlay
         # Specification:
@@ -353,4 +445,5 @@ class Predictor:
             'total': n_total,
             'agree': agree,
             'kl': round(kl, 4),
+            'face_detected': face_detected,
         }
